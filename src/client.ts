@@ -29,22 +29,51 @@ export class DoraHacksClient {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
     }
+    // One deadline covers the request and the body read.
     const ctrl = new AbortController();
+    const timeoutError = () =>
+      new DoraHacksError(`Request to DoraHacks timed out after ${this.timeoutMs}ms`);
     const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    let res: Response;
+    let onAbort: (() => void) | undefined;
+    // Rejects on timeout even if fetchImpl or the body stream ignores the signal.
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(timeoutError());
+      if (ctrl.signal.aborted) onAbort();
+      else ctrl.signal.addEventListener("abort", onAbort, { once: true });
+    });
+    aborted.catch(() => {});
+    const race = <V>(p: Promise<V>): Promise<V> => {
+      p.catch(() => {}); // the loser of the race must not become an unhandled rejection
+      return Promise.race([p, aborted]);
+    };
+    let res: Response | undefined;
     try {
-      res = await this.fetchImpl(url.toString(), {
-        headers: { accept: "application/json", "user-agent": process.env.DORAHACKS_USER_AGENT ?? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36" },
-        signal: ctrl.signal,
-      });
-    } catch (e: any) {
-      throw new DoraHacksError(`Request to DoraHacks failed: ${e?.message ?? e}`);
+      try {
+        res = await race(
+          this.fetchImpl(url.toString(), {
+            headers: { accept: "application/json", "user-agent": process.env.DORAHACKS_USER_AGENT ?? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36" },
+            signal: ctrl.signal,
+          }),
+        );
+      } catch (e: any) {
+        if (e instanceof DoraHacksError) throw e;
+        throw new DoraHacksError(`Request to DoraHacks failed: ${e?.message ?? e}`);
+      }
+      if (res.status === 404) throw new DoraHacksError("Not found on DoraHacks. Check the hackathon slug or id.", 404);
+      if (!res.ok) throw new DoraHacksError(`DoraHacks returned HTTP ${res.status} for ${url.pathname}`, res.status);
+      try {
+        return (await race(res.json())) as T;
+      } catch (e: any) {
+        if (e instanceof DoraHacksError) throw e;
+        throw new DoraHacksError(`Could not read DoraHacks response: ${e?.message ?? e}`);
+      }
+    } catch (e) {
+      if (ctrl.signal.aborted) res?.body?.cancel().catch(() => {});
+      throw e;
     } finally {
       clearTimeout(timer);
+      if (onAbort) ctrl.signal.removeEventListener("abort", onAbort);
     }
-    if (res.status === 404) throw new DoraHacksError("Not found on DoraHacks. Check the hackathon slug or id.", 404);
-    if (!res.ok) throw new DoraHacksError(`DoraHacks returned HTTP ${res.status} for ${url.pathname}`, res.status);
-    return (await res.json()) as T;
   }
 
   listHackathons(opts: { page?: number; pageSize?: number; status?: string; search?: string }) {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connect } from "./harness.js";
-import { DoraHacksClient } from "./client.js";
+import { DoraHacksClient, DoraHacksError } from "./client.js";
 import { extractSections } from "./server.js";
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -176,6 +176,37 @@ test("unknown hackathon returns a readable tool error", async () => {
   const r = await call("get_key_dates", { hackathon: "nope" });
   assert.equal(r.isError, true);
   assert.match(r.text, /Not found/);
+});
+
+test("get() times out when the response body stalls after headers", async () => {
+  const client = new DoraHacksClient(async () => new Response(new ReadableStream({ start() {} })), 100);
+  const t0 = Date.now();
+  await assert.rejects(client.get("hackathons"), (e: any) => e instanceof DoraHacksError && /timed out/.test(e.message));
+  assert.ok(Date.now() - t0 < 1500, "should reject promptly");
+});
+
+test("get() times out when fetch never resolves", async () => {
+  // Honors init.signal.
+  const honoring = new DoraHacksClient(
+    (_url, init) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+    100,
+  );
+  await assert.rejects(honoring.get("hackathons"), (e: any) => e instanceof DoraHacksError);
+  // Ignores init.signal entirely.
+  const ignoring = new DoraHacksClient(() => new Promise<Response>(() => {}), 100);
+  await assert.rejects(ignoring.get("hackathons"), (e: any) => e instanceof DoraHacksError);
+});
+
+test("get() still maps 404, HTTP errors, fetch failures and parse errors to DoraHacksError", async () => {
+  const mk = (fn: () => Promise<Response>) => new DoraHacksClient(fn, 1000);
+  await assert.rejects(mk(async () => new Response("{}", { status: 404 })).get("x"), (e: any) => e instanceof DoraHacksError && e.status === 404);
+  await assert.rejects(mk(async () => new Response("{}", { status: 500 })).get("x"), (e: any) => e instanceof DoraHacksError && e.status === 500);
+  await assert.rejects(mk(async () => { throw new Error("boom"); }).get("x"), (e: any) => e instanceof DoraHacksError && /boom/.test(e.message));
+  await assert.rejects(mk(async () => new Response("not json")).get("x"), (e: any) => e instanceof DoraHacksError);
+  assert.deepEqual(await mk(async () => new Response('{"a":1}')).get("x"), { a: 1 });
 });
 
 test("extractSections stops at a same-level heading", () => {
