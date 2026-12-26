@@ -8,6 +8,39 @@ const hackathonArg = z
   .min(1)
   .describe('Hackathon slug (e.g. "agents-onchain"), numeric id (e.g. "2246"), or its dorahacks.io URL');
 
+/** Announced winners, from the same endpoint as a hackathon's /winner page. */
+async function fetchAwards(client: DoraHacksClient, hackathonId: number, maxChars: number) {
+  let wa: any;
+  try {
+    wa = await client.get<any>("hackathon-winner-assignments", { hackathon: hackathonId });
+  } catch (e) {
+    if (e instanceof DoraHacksError && e.status === 404) return []; // none published
+    throw e;
+  }
+  if (Array.isArray(wa?.results)) wa = wa.results[0];
+  // Never show results the organizer hasn't announced.
+  if (!wa?.id || !wa.is_announced || wa.visible === false) return [];
+  const names = new Map<number, any>();
+  const details = await client.get<any>(`hackathon-winner-assignments/${wa.id}/buidl-details`);
+  for (const b of details?.results ?? []) names.set(b.id, b);
+  return (wa.award_list ?? []).map((a: any) => ({
+    title: a.title,
+    description: truncate(a.description, maxChars),
+    judging_criteria: truncate(a.judging_criteria, maxChars) || undefined,
+    prizes: (a.prizes ?? []).map((p: any) => ({
+      place: p.name,
+      winners: (p.buidls ?? []).map((w: any) => {
+        const id = typeof w === "object" ? w?.id : w;
+        return {
+          name: names.get(id)?.name ?? w?.name ?? null,
+          pitch: truncate(names.get(id)?.vision, 400) ?? undefined,
+          url: `https://dorahacks.io/buidl/${id}`,
+        };
+      }),
+    })),
+  }));
+}
+
 /** Pull markdown sections whose heading matches `re` out of a hackathon description. */
 export function extractSections(md: string, re: RegExp): string[] {
   const lines = md.split("\n");
@@ -56,7 +89,7 @@ async function collectPages(client: DoraHacksClient, opts: { status?: string; se
 }
 
 export function createServer(client = new DoraHacksClient()) {
-  const server = new McpServer({ name: "dorahacks", version: "0.1.0" });
+  const server = new McpServer({ name: "dorahacks", version: "0.2.0" });
 
   server.registerTool(
     "search_hackathons",
@@ -175,9 +208,9 @@ export function createServer(client = new DoraHacksClient()) {
   server.registerTool(
     "get_prizes",
     {
-      title: "Get tracks, bounties and prizes",
+      title: "Get tracks, bounties, prizes and winners",
       description:
-        "Total prize pool, each track with its description, and each sponsor bounty with prize tiers (and winners once announced).",
+        "Total prize pool, each track with its description, each sponsor bounty with prize tiers, and the winning projects (`awards`) once the organizer announces them.",
       inputSchema: {
         hackathon: hackathonArg,
         max_chars_per_item: z.number().int().min(200).max(20000).default(2500),
@@ -187,7 +220,16 @@ export function createServer(client = new DoraHacksClient()) {
     ({ hackathon, max_chars_per_item }) =>
       safe(async () => {
         const h = await client.getHackathon(hackathon);
-        const bw = await client.sub(String(h.id), "bounty-winners");
+        // Winners are extra: if that endpoint fails, still return the tracks and bounties, and say so.
+        let awards: any[] = [];
+        let awardsError: string | undefined;
+        const [bw] = await Promise.all([
+          client.sub(String(h.id), "bounty-winners"),
+          fetchAwards(client, h.id, max_chars_per_item).then(
+            (a) => { awards = a; },
+            (e) => { awardsError = `Could not read the winners: ${e?.message ?? e}`; },
+          ),
+        ]);
         const bounties = (bw.results ?? [])
           .filter((b: any) => b.visible !== false)
           .map((b: any) => ({
@@ -215,7 +257,9 @@ export function createServer(client = new DoraHacksClient()) {
             description: truncate(t.description, max_chars_per_item),
           })),
           bounties,
-          url: hackathonUrl(h, "bounties-details"),
+          awards,
+          awards_error: awardsError,
+          url: hackathonUrl(h, awards.length ? "winner" : "bounties-details"),
         };
       }),
   );

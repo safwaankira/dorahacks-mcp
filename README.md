@@ -12,7 +12,7 @@ It's read-only and needs no login or API key.
 | `search_hackathons` | Search all hackathons, past and present, with paging and a status filter |
 | `get_hackathon_overview` | Description, organizer, tracks, prize pool, stats and AI summary |
 | `get_key_dates` | When registration and submissions open, the deadline, any extension, the current phase and days left |
-| `get_prizes` | Tracks, sponsor bounties with prize tiers, and winners once announced |
+| `get_prizes` | Tracks, sponsor bounties with prize tiers, and the winning projects once announced |
 | `get_submission_requirements` | Whether a repo or video is required, extra form questions, track and bounty limits, registration form |
 | `get_hackathon_rules` | Rules, eligibility, judging criteria and deliverables, taken from the organizer's text |
 | `get_announcements` | Organizer announcements |
@@ -24,7 +24,7 @@ Every tool that takes a `hackathon` accepts a slug (`agents-onchain`), a numeric
 ## Install
 
 ```bash
-git clone https://github.com/swarmdeepsea/dorahacks-mcp
+git clone https://github.com/safwaankira/dorahacks-mcp
 cd dorahacks-mcp && npm install && npm run build
 ```
 

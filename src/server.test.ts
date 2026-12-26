@@ -79,6 +79,19 @@ const routes: Record<string, any> = {
   },
 };
 
+const gnome = hack(2470, "gnome-tavern", -5, 40000, { winner_announced: true, tracks: [] });
+Object.assign(routes, {
+  "/api/v1/hub/hackathons/gnome-tavern": gnome,
+  "/api/v1/hub/hackathons/2470/bounty-winners": { results: [] },
+  "/api/v1/hub/hackathon-winner-assignments/427/buidl-details": { results: [{ id: 54447, name: "Totient", vision: "Google sign-in" }] },
+});
+const assignment: any = {
+  id: 427, visible: true, is_announced: true, hackathon: 2470,
+  award_list: [{ id: 1, title: "Tavern Prizes", description: "Upfront prizes", judging_criteria: "",
+    prizes: [{ id: 3004, name: "1st Place: $2,000", buidls: [54447] }, { id: 3005, name: "2nd Place", buidls: [999] }] }],
+};
+let assignmentStatus = 200;
+
 const requests: string[] = [];
 const mockFetch = async (url: string) => {
   const u = new URL(url);
@@ -90,6 +103,10 @@ const mockFetch = async (url: string) => {
       : status === "upcoming" ? [hack(4, "future", 40, 50000), hack(3, "soon", 2, 9000)]
       : [hack(5, "any", 1, 1)];
     return new Response(JSON.stringify({ count: results.length, next: null, previous: null, results }));
+  }
+  if (u.pathname === "/api/v1/hub/hackathon-winner-assignments") {
+    if (u.searchParams.get("hackathon") !== "2470") return new Response("{}", { status: 404 });
+    return new Response(JSON.stringify(assignment), { status: assignmentStatus });
   }
   const body = routes[u.pathname];
   return body ? new Response(JSON.stringify(body)) : new Response("{}", { status: 404 });
@@ -214,4 +231,33 @@ test("extractSections stops at a same-level heading", () => {
   assert.equal(s.length, 1);
   assert.match(s[0], /Sub/);
   assert.doesNotMatch(s[0], /Other/);
+});
+
+test("get_prizes returns announced winners, and hides unannounced ones", async () => {
+  const { call } = await connect(mockFetch);
+  const r = await call("get_prizes", { hackathon: "gnome-tavern" });
+  assert.deepEqual(r.data.awards[0].prizes[0], {
+    place: "1st Place: $2,000",
+    winners: [{ name: "Totient", pitch: "Google sign-in", url: "https://dorahacks.io/buidl/54447" }],
+  });
+  assert.equal(r.data.awards[0].prizes[1].winners[0].name, null);
+  assert.match(r.data.url, /\/winner$/);
+
+  for (const hidden of [{ is_announced: false }, { visible: false }]) {
+    Object.assign(assignment, { is_announced: true, visible: true }, hidden);
+    assert.deepEqual((await call("get_prizes", { hackathon: "gnome-tavern" })).data.awards, []);
+  }
+  Object.assign(assignment, { is_announced: true, visible: true });
+
+  assert.deepEqual((await call("get_prizes", { hackathon: "agents-onchain" })).data.awards, []); // 404 = none published
+});
+
+test("get_prizes still answers when the winners endpoint fails", async () => {
+  const { call } = await connect(mockFetch);
+  assignmentStatus = 500;
+  const r = await call("get_prizes", { hackathon: "gnome-tavern" });
+  assignmentStatus = 200;
+  assert.equal(r.isError, false);
+  assert.deepEqual(r.data.awards, []);
+  assert.match(r.data.awards_error, /winners/);
 });
