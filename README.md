@@ -1,3 +1,5 @@
+![Ask your AI agent which DoraHacks hackathon closes next. Three calendar pages from a real answer on 27 Dec 2026: Stellar Hacks: Full Orbit on 29 December, $10,000; AlgoBharat Regionals on 31 December, no prize listed; Bytex Trading Engine on 6 January, $1,500](docs/header.png)
+
 # dorahacks-mcp
 
 An MCP server for [DoraHacks](https://dorahacks.io). Your AI agent (Claude, Cursor, any MCP client) can find open hackathons and read their tracks, prizes, rules, deadlines, submitted BUIDLs and team-up posts. It's like a Devpost MCP, but for DoraHacks.
